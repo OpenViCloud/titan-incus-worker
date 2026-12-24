@@ -37,6 +37,11 @@ public static class ProviderCommandKinds
     /// tenant is Active again; leased by the function worker (titan-ops features/ovc-function/design.md#function-lifecycle).
     public const string FunctionSuspend = "function.suspend";
     public const string FunctionResume = "function.resume";
+    /// Puts a customer's hostname on a function, and takes it off: the custom hostname on Cloudflare and the domain claim
+    /// and mapping on the function cluster; leased by the function worker
+    /// (titan-ops features/ovc-function/design.md#function-custom-domain).
+    public const string FunctionHostnameCreate = "function.hostname-create";
+    public const string FunctionHostnameDelete = "function.hostname-delete";
     public const string VmBackup = "vm.backup";
     public const string VolumeBackup = "volume.backup";
     /// The day's config of one cluster, of no tenant and no resource; the worker's backup loop leases it with the two
@@ -64,5 +69,6 @@ public static class ProviderCommandKinds
     /// A tenant's function commands are a lane of their own: the function worker leases them, and a deploy that waits
     /// minutes for every node to pull must not hold back the tenant's commands on the Incus worker, nor they it
     /// (titan-ops features/provider/design.md#tenant-lane).
-    public static readonly IReadOnlyList<string> Function = [FunctionDeploy, FunctionDelete, FunctionSuspend, FunctionResume];
+    public static readonly IReadOnlyList<string> Function =
+        [FunctionDeploy, FunctionDelete, FunctionSuspend, FunctionResume, FunctionHostnameCreate, FunctionHostnameDelete];
 }
