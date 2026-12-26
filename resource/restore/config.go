@@ -74,7 +74,7 @@ func restoreProfiles(ctx context.Context, p provider.Provider, project backup.Pr
 
 // restoreAcls skips the ACL of a network Titan no longer lists (deleted after the backup point), and on every ACL it
 // keeps, drops the rules whose description names a firewall rule Titan no longer lists; a rule with no description
-// (none Titan ever wrote) is kept.
+// (network.InternalIngress, without which the VMs of a network may not reach each other) is kept.
 func restoreAcls(ctx context.Context, p provider.Provider, project backup.ProjectConfig, liveNetworkIds map[string]bool,
 	liveRuleIds map[string]bool, logger *slog.Logger, summary *Summary) {
 	name := project.Project.Name
