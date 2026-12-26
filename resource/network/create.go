@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/lxc/incus/v7/shared/api"
@@ -33,9 +34,8 @@ const (
 
 // DefaultAction is what Incus does with traffic of one direction that no rule allows: Deny drops it, Allow lets it
 // through. Each policy sets its own direction; Deny on ingress drops what comes from outside the network, while the VMs
-// of the network still reach each other, as Incus applies only the egress default between them
-// (titan-ops features/network/design.md#firewall-default-policy). A missing policy (a command enqueued before the policy
-// was sent) is Allow.
+// of the network still reach each other (InternalIngress; titan-ops features/network/design.md#firewall-default-policy).
+// A missing policy (a command enqueued before the policy was sent) is Allow.
 func DefaultAction(policy string) (string, error) {
 	switch policy {
 	case "", "Allow":
@@ -63,6 +63,23 @@ func defaultActionsOf(ingressPolicy string, egressPolicy string) (DefaultActions
 		return DefaultActions{}, err
 	}
 	return DefaultActions{Ingress: ingress, Egress: egress}, nil
+}
+
+// sourceInternal is Incus's name for the addresses of a network's own VMs, as the source of an ACL rule.
+const sourceInternal = "@internal"
+
+// InternalIngress is the rule that lets the VMs of a network reach each other when its ingress default drops and its
+// egress default allows. Zabbly's 7.0.2 builds from 2026-11-27 on ask both the sender's egress and the receiver's ingress
+// about a packet between two VMs; older builds let the egress default decide alone.
+// None for an egress default that drops: on those older builds this rule would win over it and open what the customer
+// closed.
+// The rule has no description: a cluster restore drops a rule whose description is not a firewall rule Titan lists.
+func InternalIngress(defaults DefaultActions) []api.NetworkACLRule {
+	isNeeded := defaults.Ingress == "drop" && defaults.Egress == "allow"
+	if !isNeeded {
+		return nil
+	}
+	return []api.NetworkACLRule{{Action: "allow", Source: sourceInternal, State: "enabled"}}
 }
 
 type createPayload struct {
@@ -137,7 +154,11 @@ func (h *Create) Run(ctx context.Context, leased command.Leased, logger *slog.Lo
 
 	// The ACL first: a network cannot name an ACL that does not exist. Already there: an earlier run made it; the
 	// name is ours.
-	acl := api.NetworkACLsPost{NetworkACLPost: api.NetworkACLPost{Name: provider.NetworkAclName(payload.NetworkId)}}
+	internalIngress := InternalIngress(defaultActions)
+	acl := api.NetworkACLsPost{
+		NetworkACLPost: api.NetworkACLPost{Name: provider.NetworkAclName(payload.NetworkId)},
+		NetworkACLPut:  api.NetworkACLPut{Ingress: internalIngress},
+	}
 	err = cl.Provider.CreateNetworkACL(ctx, payload.ProjectName, acl)
 	aclIsOurs := err != nil && provider.IsAclAlreadyExists(err)
 	if err != nil && !aclIsOurs {
@@ -145,6 +166,9 @@ func (h *Create) Run(ctx context.Context, leased command.Leased, logger *slog.Lo
 	}
 	if aclIsOurs {
 		logger.Info("already exists; treating it as ours", "object", acl.Name)
+		if err := ensureIngress(ctx, cl.Provider, payload.ProjectName, acl.Name, internalIngress); err != nil {
+			return err
+		}
 	}
 
 	err = cl.Provider.CreateNetwork(ctx, payload.ProjectName, request)
@@ -323,6 +347,30 @@ func decodeCreate(leased command.Leased) (createPayload, error) {
 		return createPayload{}, command.Permanent(errors.New("network.create payload lacks networkId, requestId or projectName"))
 	}
 	return payload, nil
+}
+
+// ensureIngress adds to an existing ACL the ingress rules it lacks, keeping every rule it has.
+func ensureIngress(ctx context.Context, p provider.Provider, project string, aclName string, wanted []api.NetworkACLRule) error {
+	if len(wanted) == 0 {
+		return nil
+	}
+	existing, etag, err := p.GetNetworkACL(ctx, project, aclName)
+	if err != nil {
+		return err
+	}
+	put := existing.Writable()
+	changed := false
+	for _, rule := range wanted {
+		if slices.Contains(put.Ingress, rule) {
+			continue
+		}
+		put.Ingress = append(put.Ingress, rule)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return p.UpdateNetworkACL(ctx, project, aclName, put, etag)
 }
 
 // ensureAclSettings sets the ACL keys of an existing network to the request's, keeping the rest of its config.
