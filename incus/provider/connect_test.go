@@ -181,9 +181,8 @@ func TestConnectForImports_AnUploadTheServerStopsReading_FailsOnceTheLimitIsOver
 	}
 }
 
-// The Incus client clears the transport's wait for an answer, for good, the first time it waits on an operation
-// (GetOperationWait in client/incus_operations.go of v7.0.1), and an import is followed by exactly that wait: the
-// limit must still hold for the request after it.
+// An import is followed by a wait on its operation, and the Incus client owns the transport: whatever it does to the
+// transport during that wait, the limit must still hold for the request after it.
 func TestConnectForImports_ARequestNeverAnswered_AfterTheClientWaitedOnAnOperation_StillFailsOnceTheLimitIsOver(t *testing.T) {
 	const limit = 300 * time.Millisecond
 	const patience = 20 * time.Second

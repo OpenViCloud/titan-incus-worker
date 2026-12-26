@@ -37,8 +37,8 @@ func Connect(credentials Credentials) (incus.InstanceServer, error) {
 // ConnectWithoutRequestTimeout is Connect for the cluster restore, whose import sends a whole disk archive in one
 // request body: the two-minute request timeout of Connect would cut it
 // (titan-ops features/backup/design.md#cluster-restore). The restore Job's own deadline bounds the work instead. The
-// Incus client starts with an hour for an answer to start (client/util.go of v7.0.1) and clears it at its first wait on
-// an operation (client/incus_operations.go), so after that this client limits no request at all.
+// Incus client's own limit stays: an hour for an answer to start (client/util.go of v7.8.0), which Go counts from the
+// moment the request, body included, is written, so it cuts no upload.
 func ConnectWithoutRequestTimeout(credentials Credentials) (incus.InstanceServer, error) {
 	args := ConnectionArgs(credentials)
 	args.HTTPClient = &http.Client{}
@@ -74,7 +74,7 @@ func connectForImports(credentials Credentials, progressLimit time.Duration) (in
 	pin := args.TransportWrapper
 	// The client builds its own transport and hands it to the wrapper: the only place to set a limit on it.
 	args.TransportWrapper = func(transport *http.Transport) incus.HTTPTransporter {
-		// The client dials and does the TLS handshake itself, pin included, in DialTLSContext (client/util.go of v7.0.1):
+		// The client dials and does the TLS handshake itself, pin included, in DialTLSContext (client/util.go of v7.8.0):
 		// the connection it returns is the one every byte of a request is written to.
 		dial := transport.DialTLSContext
 		transport.DialTLSContext = func(ctx context.Context, network string, address string) (net.Conn, error) {
@@ -93,10 +93,10 @@ func connectForImports(credentials Credentials, progressLimit time.Duration) (in
 	return server, nil
 }
 
-// answerLimitedTransport sets the wait for an answer on the transport before every request, not once: the Incus client
-// clears it there, for good, each time it waits on an operation (GetOperationWait in client/incus_operations.go of
-// v7.0.1), and an import is followed by that wait. A wait on an operation is answered within waitSeconds, well inside
-// the limit. The import loop runs one command at a time, so no two requests set and read the field at once.
+// answerLimitedTransport sets the wait for an answer on the transport before every request, not once: the field belongs
+// to the Incus client, which is free to change it between two requests. A wait on an operation is answered within
+// waitSeconds, well inside the limit. The import loop runs one command at a time, so no two requests set and read the
+// field at once.
 type answerLimitedTransport struct {
 	incus.HTTPTransporter
 	limit time.Duration

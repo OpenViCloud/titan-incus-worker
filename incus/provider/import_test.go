@@ -25,7 +25,7 @@ type recordedRequest struct {
 }
 
 // newImportTestServer advertises the API extensions the client asks for before it imports an archive under a pool, a
-// name and overrides (client/incus_instances.go of v7.0.1), answers an import with an operation that then succeeds, and
+// name and overrides (client/incus_instances.go of v7.8.0), answers an import with an operation that then succeeds, and
 // any other write with a bare success. It records every request but the client's own reads of /1.0 and of the operation.
 func newImportTestServer(t *testing.T) (*Incus, func() []recordedRequest) {
 	t.Helper()

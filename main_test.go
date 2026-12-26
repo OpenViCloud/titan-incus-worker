@@ -203,8 +203,8 @@ func connectFunc(connect cluster.ConnectFunc) uintptr {
 }
 
 // The import loop's own client is what lets an upload take hours and still ends a request that stops moving: the
-// resolver the loop's kinds are built over connects with it, not with the cluster restore's, which limits no request
-// once it has waited on an operation.
+// resolver the loop's kinds are built over connects with it, not with the cluster restore's, which waits up to
+// an hour for an answer.
 func TestImportClusters_ConnectWithTheClientMadeForTheImportLoop(t *testing.T) {
 	resolver := importClusters(nil, testsupport.DiscardLogger())
 
@@ -213,8 +213,7 @@ func TestImportClusters_ConnectWithTheClientMadeForTheImportLoop(t *testing.T) {
 	}
 }
 
-// The cluster restore keeps the client it was measured with, which puts no limit of its own on a request. The import
-// loop's ten minutes are not its limit.
+// The cluster restore's client adds no limit to the Incus client's own; the import loop's ten minutes are not its limit.
 func TestRestoreClusters_ConnectWithTheClientOfTheClusterRestore(t *testing.T) {
 	resolver := restoreClusters(nil, testsupport.DiscardLogger())
 
