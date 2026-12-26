@@ -379,6 +379,87 @@ func TestCreate_EachPolicySetsItsOwnDirection(t *testing.T) {
 	}
 }
 
+var internalIngress = api.NetworkACLRule{Action: "allow", Source: "@internal", State: "enabled"}
+
+// The VMs of a network reach each other under an ingress Deny, on Incus builds that also ask the receiver's ingress. A
+// network with an egress Deny gets no such rule: on older builds it would win over that Deny. No description, or a
+// cluster restore drops the rule.
+func TestCreate_OnlyIngressDenyWithEgressAllow_LetsTheNetworksOwnVmsIn(t *testing.T) {
+	cases := []struct {
+		ingress  string
+		egress   string
+		wantRule bool
+	}{
+		{"Deny", "Allow", true},
+		{"Deny", "", true},
+		{"Deny", "Deny", false},
+		{"Allow", "Allow", false},
+		{"Allow", "Deny", false},
+	}
+	for _, c := range cases {
+		cp := testsupport.NewControlPlane(t)
+		p := testsupport.NewProvider()
+
+		err := NewCreate(cp.Client(), cluster.Fixed{clusterId: {Provider: p}}).Run(context.Background(), createLeasedWithPolicies(c.ingress, c.egress), testsupport.DiscardLogger())
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl := p.CreatedACLs[0]
+		if len(acl.Egress) != 0 {
+			t.Errorf("ingress %q egress %q: egress rules %+v", c.ingress, c.egress, acl.Egress)
+		}
+		hasOnlyTheRule := len(acl.Ingress) == 1 && acl.Ingress[0] == internalIngress
+		if c.wantRule && !hasOnlyTheRule {
+			t.Errorf("ingress %q egress %q: want the internal rule, got %+v", c.ingress, c.egress, acl.Ingress)
+		}
+		if !c.wantRule && len(acl.Ingress) != 0 {
+			t.Errorf("ingress %q egress %q: want no rule, got %+v", c.ingress, c.egress, acl.Ingress)
+		}
+	}
+}
+
+// An ACL an earlier run made gets the rule once, beside the rules it holds.
+func TestCreate_AclExists_GetsTheInternalRuleOnce_AndKeepsItsRules(t *testing.T) {
+	cp := testsupport.NewControlPlane(t)
+	p := testsupport.NewProvider()
+	customers := api.NetworkACLRule{Action: "allow", Source: "0.0.0.0/0", Protocol: "tcp", DestinationPort: "22", Description: "rule-1", State: "enabled"}
+	p.PutACL(project, api.NetworkACL{NetworkACLPost: api.NetworkACLPost{Name: "acl-" + networkId},
+		NetworkACLPut: api.NetworkACLPut{Ingress: []api.NetworkACLRule{customers}}})
+	create := NewCreate(cp.Client(), cluster.Fixed{clusterId: {Provider: p}})
+
+	for range 2 {
+		p.Networks = nil
+		if err := create.Run(context.Background(), createLeasedWithPolicies("Deny", "Allow"), testsupport.DiscardLogger()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(p.UpdatedACLs) != 1 {
+		t.Fatalf("want one ACL update, got %d", len(p.UpdatedACLs))
+	}
+	got := p.ACLs[project+"/acl-"+networkId].Ingress
+	if len(got) != 2 || got[0] != customers || got[1] != internalIngress {
+		t.Fatalf("ingress: %+v", got)
+	}
+}
+
+func TestCreate_AclExists_CannotGetTheInternalRule_NoNetwork(t *testing.T) {
+	cp := testsupport.NewControlPlane(t)
+	p := testsupport.NewProvider()
+	p.PutACL(project, api.NetworkACL{NetworkACLPost: api.NetworkACLPost{Name: "acl-" + networkId}})
+	p.UpdateACLErr = errors.New("boom")
+
+	err := NewCreate(cp.Client(), cluster.Fixed{clusterId: {Provider: p}}).Run(context.Background(), createLeasedWithPolicies("Deny", "Allow"), testsupport.DiscardLogger())
+
+	if err == nil || !command.IsRetryable(err) {
+		t.Fatalf("want a retryable error, got %v", err)
+	}
+	if len(p.CreatedNetworks) != 0 {
+		t.Fatal("made a network whose VMs would not reach each other")
+	}
+}
+
 func TestCreate_UnknownPolicy_IsPermanent(t *testing.T) {
 	cp := testsupport.NewControlPlane(t)
 	p := testsupport.NewProvider()
