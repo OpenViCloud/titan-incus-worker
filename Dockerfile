@@ -1,4 +1,4 @@
-# 1.26: github.com/lxc/incus/v7 needs >= 1.25.11, and the official image pins GOTOOLCHAIN=local (no patch download).
+# 1.26: github.com/lxc/incus/v7 needs >= 1.26.10, and the official image pins GOTOOLCHAIN=local (no patch download).
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 WORKDIR /app
 

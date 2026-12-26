@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          # github.com/lxc/incus/v7 needs >= 1.25.11.
+          # github.com/lxc/incus/v7 needs >= 1.26.10.
           go-version: '1.26'
 
       - name: Kinds copy matches contract/SOURCE

@@ -577,7 +577,7 @@ func (p *Incus) ImportInstance(ctx context.Context, project string, pool string,
 	}
 	args := incus.InstanceBackupArgs{BackupFile: backupFile, PoolName: pool, Name: name}
 	// A list that is there but empty still makes the client send its header and ask the server for the override
-	// extension (client/incus_instances.go of v7.0.1).
+	// extension (client/incus_instances.go of v7.8.0).
 	if len(overrides.Devices) > 0 {
 		args.Devices = overrides.Devices
 	}
