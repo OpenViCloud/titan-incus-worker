@@ -382,7 +382,7 @@ func TestCreate_EachPolicySetsItsOwnDirection(t *testing.T) {
 var internalIngress = api.NetworkACLRule{Action: "allow", Source: "@internal", State: "enabled"}
 
 // The VMs of a network reach each other under an ingress Deny, on Incus builds that also ask the receiver's ingress. A
-// network with an egress Deny gets no such rule: on older builds it would win over that Deny. No description, or a
+// network with an egress Deny gets no such rule: on builds that do not, it would win over that Deny. No description, or a
 // cluster restore drops the rule.
 func TestCreate_OnlyIngressDenyWithEgressAllow_LetsTheNetworksOwnVmsIn(t *testing.T) {
 	cases := []struct {
@@ -445,18 +445,24 @@ func TestCreate_AclExists_GetsTheInternalRuleOnce_AndKeepsItsRules(t *testing.T)
 }
 
 func TestCreate_AclExists_CannotGetTheInternalRule_NoNetwork(t *testing.T) {
-	cp := testsupport.NewControlPlane(t)
-	p := testsupport.NewProvider()
-	p.PutACL(project, api.NetworkACL{NetworkACLPost: api.NetworkACLPost{Name: "acl-" + networkId}})
-	p.UpdateACLErr = errors.New("boom")
-
-	err := NewCreate(cp.Client(), cluster.Fixed{clusterId: {Provider: p}}).Run(context.Background(), createLeasedWithPolicies("Deny", "Allow"), testsupport.DiscardLogger())
-
-	if err == nil || !command.IsRetryable(err) {
-		t.Fatalf("want a retryable error, got %v", err)
+	cases := map[string]func(p *testsupport.Provider){
+		"read fails":  func(p *testsupport.Provider) { p.GetACLErr = errors.New("boom") },
+		"write fails": func(p *testsupport.Provider) { p.UpdateACLErr = errors.New("boom") },
 	}
-	if len(p.CreatedNetworks) != 0 {
-		t.Fatal("made a network whose VMs would not reach each other")
+	for name, breakIt := range cases {
+		cp := testsupport.NewControlPlane(t)
+		p := testsupport.NewProvider()
+		p.PutACL(project, api.NetworkACL{NetworkACLPost: api.NetworkACLPost{Name: "acl-" + networkId}})
+		breakIt(p)
+
+		err := NewCreate(cp.Client(), cluster.Fixed{clusterId: {Provider: p}}).Run(context.Background(), createLeasedWithPolicies("Deny", "Allow"), testsupport.DiscardLogger())
+
+		if err == nil || !command.IsRetryable(err) {
+			t.Errorf("%s: want a retryable error, got %v", name, err)
+		}
+		if len(p.CreatedNetworks) != 0 {
+			t.Errorf("%s: made a network whose VMs may not reach each other", name)
+		}
 	}
 }
 

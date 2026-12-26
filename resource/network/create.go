@@ -34,8 +34,8 @@ const (
 
 // DefaultAction is what Incus does with traffic of one direction that no rule allows: Deny drops it, Allow lets it
 // through. Each policy sets its own direction; Deny on ingress drops what comes from outside the network, while the VMs
-// of the network still reach each other (InternalIngress; titan-ops features/network/design.md#firewall-default-policy).
-// A missing policy (a command enqueued before the policy was sent) is Allow.
+// of the network still reach each other (InternalIngress). A missing policy (a command enqueued before the policy was
+// sent) is Allow.
 func DefaultAction(policy string) (string, error) {
 	switch policy {
 	case "", "Allow":
@@ -65,13 +65,13 @@ func defaultActionsOf(ingressPolicy string, egressPolicy string) (DefaultActions
 	return DefaultActions{Ingress: ingress, Egress: egress}, nil
 }
 
-// sourceInternal is Incus's name for the addresses of a network's own VMs, as the source of an ACL rule.
+// sourceInternal is Incus's name for a network's own subnets, as the source of an ACL rule.
 const sourceInternal = "@internal"
 
 // InternalIngress is the rule that lets the VMs of a network reach each other when its ingress default drops and its
-// egress default allows. Zabbly's 7.0.2 builds from 2026-11-27 on ask both the sender's egress and the receiver's ingress
-// about a packet between two VMs; older builds let the egress default decide alone.
-// None for an egress default that drops: on those older builds this rule would win over it and open what the customer
+// egress default allows. Zabbly's 7.0.2 builds that carry the OVN ACL patches of 2026-11-27 ask both the sender's egress
+// and the receiver's ingress about a packet between two VMs; builds without them let the egress default decide alone.
+// None for an egress default that drops: on builds without those patches this rule would win over it and open what the customer
 // closed.
 // The rule has no description: a cluster restore drops a rule whose description is not a firewall rule Titan lists.
 func InternalIngress(defaults DefaultActions) []api.NetworkACLRule {
