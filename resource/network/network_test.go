@@ -382,8 +382,8 @@ func TestCreate_EachPolicySetsItsOwnDirection(t *testing.T) {
 var internalIngress = api.NetworkACLRule{Action: "allow", Source: "@internal", State: "enabled"}
 
 // The VMs of a network reach each other under an ingress Deny, on Incus builds that also ask the receiver's ingress. A
-// network with an egress Deny gets no such rule: on builds that do not, it would win over that Deny. No description, or a
-// cluster restore drops the rule.
+// network with an egress Deny gets no such rule: on builds that do not, it would win over that Deny. No description, or
+// a cluster restore drops the rule.
 func TestCreate_OnlyIngressDenyWithEgressAllow_LetsTheNetworksOwnVmsIn(t *testing.T) {
 	cases := []struct {
 		ingress  string
