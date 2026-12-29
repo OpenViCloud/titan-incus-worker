@@ -97,7 +97,7 @@ func InstancesByProjectAndName(instances []api.InstanceFull) map[string]api.Inst
 }
 
 // DecideReport compares one VM with Incus: a report when the status, the existence or an address differs from what
-// Titan recorded. Absent is NotFound, never Deleted: only the delete command's own report ends a VM, since a reconciler
+// Titan recorded; a Running VM for which Incus lists no address keeps the recorded ones. Absent is NotFound, never Deleted: only the delete command's own report ends a VM, since a reconciler
 // pointed at the wrong cluster also finds nothing (titan-ops architecture/desired-and-current.md#reconciler-never-dies).
 func DecideReport(row ReconcilableVm, instances map[string]api.InstanceFull) (statusReport, bool) {
 	instance, present := instances[provider.ProjectKey(row.ProjectName, row.ExternalId)]
@@ -117,8 +117,7 @@ func compare(row ReconcilableVm, instance api.InstanceFull) (statusReport, bool)
 		PublicIpv6Address: publicIpv6(instance.State),
 	}
 	if instance.StatusCode == api.Running && observed.IpAddress == "" && observed.PublicIpv6Address == "" {
-		// Incus lists some addresses of a VM that just started, then none for a while
-		// (titan-ops features/vm/design.md#status-mapping).
+		// Incus lists some addresses of a VM that just started, then none for a while.
 		observed.IpAddress = row.IpAddress
 		observed.PublicIpv6Address = row.PublicIpv6Address
 	}

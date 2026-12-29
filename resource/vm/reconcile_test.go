@@ -351,8 +351,7 @@ func TestDecideReport_ARowWithoutProject_FindsTheVmByNameAlone(t *testing.T) {
 	}
 }
 
-// Incus lists the addresses of a VM that just started, then none for a while: the recorded ones stay
-// (titan-ops features/vm/design.md#status-mapping).
+// Incus lists the addresses of a VM that just started, then none for a while: the recorded ones stay.
 func TestDecideReport_ARunningVmWithNoAddressAtAll_KeepsTheRecordedOnes(t *testing.T) {
 	running_ := "Running"
 	row := ReconcilableVm{Id: "a", ExternalId: "vm-a", CurrentState: &running_, CurrentExistence: "Exists",
