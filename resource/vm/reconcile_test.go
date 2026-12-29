@@ -350,3 +350,90 @@ func TestDecideReport_ARowWithoutProject_FindsTheVmByNameAlone(t *testing.T) {
 		t.Fatal("found by name and Running as recorded: nothing to send")
 	}
 }
+
+// Incus lists the addresses of a VM that just started, then none for a while: the recorded ones stay.
+func TestDecideReport_ARunningVmWithNoAddressAtAll_KeepsTheRecordedOnes(t *testing.T) {
+	running_ := "Running"
+	row := ReconcilableVm{Id: "a", ExternalId: "vm-a", CurrentState: &running_, CurrentExistence: "Exists",
+		IpAddress: "10.40.0.2", PublicIpv6Address: "2001:41d0:d00:d470::10"}
+	silent := running("vm-a", map[string][]api.InstanceStateNetworkAddress{"eth0": {}})
+
+	_, send := DecideReport(row, byName(silent))
+	row.CurrentState = nil
+	report, sendStatus := DecideReport(row, byName(silent))
+
+	if send {
+		t.Fatal("reported a VM of which only the addresses are missing")
+	}
+	if !sendStatus || report.IpAddress != "10.40.0.2" || report.PublicIpv6Address != "2001:41d0:d00:d470::10" {
+		t.Fatalf("want the recorded addresses with the new status, got %+v send=%v", report, sendStatus)
+	}
+}
+
+func TestDecideReport_AStoppedVm_LosesItsAddresses(t *testing.T) {
+	running_ := "Running"
+	row := ReconcilableVm{Id: "a", ExternalId: "vm-a", CurrentState: &running_, CurrentExistence: "Exists", IpAddress: "10.40.0.2"}
+	stopped := api.InstanceFull{Instance: api.Instance{Name: "vm-a", Status: "Stopped", StatusCode: api.Stopped}}
+
+	report, send := DecideReport(row, byName(stopped))
+
+	if !send || report.IpAddress != "" {
+		t.Fatalf("got %+v send=%v", report, send)
+	}
+}
+
+// errorInTheList lists vm-a in Error, as a list read during a power-off does, and answers a read of it alone with fresh.
+type errorInTheList struct {
+	*testsupport.Provider
+	fresh    *api.InstanceFull
+	freshErr error
+	project  string
+}
+
+func (p *errorInTheList) GetInstanceFull(_ context.Context, project string, _ string) (*api.InstanceFull, error) {
+	p.project = project
+	return p.fresh, p.freshErr
+}
+
+func TestReconcile_AVmListedInError_IsReportedAsASecondReadFindsIt(t *testing.T) {
+	inStatus := func(status api.StatusCode) *api.InstanceFull {
+		return &api.InstanceFull{Instance: api.Instance{Name: "vm-a", Project: "t-a", Status: status.String(), StatusCode: status}}
+	}
+	cases := map[string]struct {
+		recorded string
+		fresh    *api.InstanceFull
+		freshErr error
+		want     string // "" is no report
+	}{
+		"the stop ended and Titan knows": {"Stopped", inStatus(api.Stopped), nil, ""},
+		"the stop ended":                 {"Running", inStatus(api.Stopped), nil, "Stopped"},
+		"it is in Error":                 {"Running", inStatus(api.Error), nil, "Error"},
+		"the second read fails":          {"Running", nil, testsupport.NotFound("Instance not found"), ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cp := testsupport.NewControlPlane(t)
+			cp.Respond(http.MethodGet, "/internal/reconcile/vms?clusterId=mock", http.StatusOK,
+				`[{"id":"a","externalId":"vm-a","projectName":"t-a","currentState":"`+c.recorded+`","currentExistence":"Exists"}]`)
+			p := &errorInTheList{Provider: testsupport.NewProvider(), fresh: c.fresh, freshErr: c.freshErr}
+			p.VirtualMachines = []api.InstanceFull{*inStatus(api.Error)}
+
+			if err := Reconcile(context.Background(), cp.Client(), p, "mock", testsupport.DiscardLogger()); err != nil {
+				t.Fatal(err)
+			}
+
+			if p.project != "t-a" {
+				t.Fatalf("second read in project %q", p.project)
+			}
+			if c.want == "" {
+				if sent := cp.RequestsTo("PATCH "); len(sent) != 0 {
+					t.Fatalf("want no report, got %+v", sent)
+				}
+				return
+			}
+			if got := observedOf(t, onlyBody(t, cp, "PATCH /internal/vms/a/observation"))["status"]; got != c.want {
+				t.Fatalf("reported %v, want %s", got, c.want)
+			}
+		})
+	}
+}

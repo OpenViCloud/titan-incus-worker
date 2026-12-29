@@ -54,6 +54,19 @@ func Reconcile(ctx context.Context, cp *controlplane.Client, p provider.Provider
 		if !shouldReport {
 			continue
 		}
+		if report.Status == api.Error.String() {
+			// The list may have caught a power-off half way, and its stop may have ended since: read this one again.
+			listed := byProjectAndName[provider.ProjectKey(row.ProjectName, row.ExternalId)]
+			fresh, err := p.GetInstanceFull(ctx, listed.Project, row.ExternalId)
+			if err != nil {
+				logger.Warn("VM in Error not read again; next cycle reads it", "vmId", row.Id, "error", err)
+				continue
+			}
+			report, shouldReport = compare(row, *fresh)
+			if !shouldReport {
+				continue
+			}
+		}
 		err := sendObservation(ctx, cp, row.Id, report)
 		if err != nil {
 			// One VM refused must not cost the rest their report; nothing changed on the Titan side, so the next
@@ -84,20 +97,30 @@ func InstancesByProjectAndName(instances []api.InstanceFull) map[string]api.Inst
 }
 
 // DecideReport compares one VM with Incus: a report when the status, the existence or an address differs from what
-// Titan recorded. Absent is NotFound, never Deleted: only the delete command's own report ends a VM, since a reconciler
-// pointed at the wrong cluster also finds nothing (titan-ops architecture/desired-and-current.md#reconciler-never-dies).
+// Titan recorded; a Running VM for which Incus lists no address keeps the recorded ones. Absent is NotFound, never
+// Deleted: only the delete command's own report ends a VM, since a reconciler pointed at the wrong cluster also finds
+// nothing (titan-ops architecture/desired-and-current.md#reconciler-never-dies).
 func DecideReport(row ReconcilableVm, instances map[string]api.InstanceFull) (statusReport, bool) {
 	instance, present := instances[provider.ProjectKey(row.ProjectName, row.ExternalId)]
 	if !present {
 		alreadyRecorded := row.CurrentExistence == existenceNotFound
 		return statusReport{Exists: false}, !alreadyRecorded
 	}
+	return compare(row, instance)
+}
 
+// compare is DecideReport for an instance that Incus has.
+func compare(row ReconcilableVm, instance api.InstanceFull) (statusReport, bool) {
 	observed := statusReport{
 		Exists:            true,
 		Status:            instance.Status,
 		IpAddress:         firstGlobalIpv4(instance.State),
 		PublicIpv6Address: publicIpv6(instance.State),
+	}
+	if instance.StatusCode == api.Running && observed.IpAddress == "" && observed.PublicIpv6Address == "" {
+		// Incus lists some addresses of a VM that just started, then none for a while.
+		observed.IpAddress = row.IpAddress
+		observed.PublicIpv6Address = row.PublicIpv6Address
 	}
 	recordedState := ""
 	if row.CurrentState != nil {
